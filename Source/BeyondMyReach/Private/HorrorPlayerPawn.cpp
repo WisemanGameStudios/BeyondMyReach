@@ -55,20 +55,8 @@ void AHorrorPlayerPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
         UE_LOG(LogTemp, Warning, TEXT("HeadPivot component tag not found."));
     }
 
-    // Register the mapping context for the local player.
-    if (APlayerController* PC = Cast<APlayerController>(GetController()))
-    {
-        if (ULocalPlayer* LocalPlayer = PC->GetLocalPlayer())
-        {
-            if (auto* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
-            {
-                if (PlayerMappingContext)
-                {
-                    Subsystem->AddMappingContext(PlayerMappingContext, 0);
-                }
-            }
-        }
-    }
+    bIsEyeGazeMode = bStartInEyeGazeMode;
+    UpdateMovementMappingContext();
 
     // Bind mouse input to restricted head movement.
     if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent))
@@ -78,6 +66,16 @@ void AHorrorPlayerPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
             EnhancedInput->BindAction(LookAction, ETriggerEvent::Triggered,
                 this, &AHorrorPlayerPawn::HandleLook);
         }
+        if (EyeGazeAction)
+        {
+            EnhancedInput->BindAction(EyeGazeAction, ETriggerEvent::Triggered,
+                this, &AHorrorPlayerPawn::HandleEyeGaze);
+        }
+        if (ToggleGazeModeAction)
+        {
+            EnhancedInput->BindAction(ToggleGazeModeAction, ETriggerEvent::Started,
+                this, &AHorrorPlayerPawn::ToggleGazeMode);
+        }
     }
 }
 
@@ -85,7 +83,7 @@ void AHorrorPlayerPawn::HandleLook(const FInputActionValue& Value)
 {
     const FVector2D LookInput = Value.Get<FVector2D>();
 
-    if (!HeadPivotComponent)
+    if (bIsEyeGazeMode || !HeadPivotComponent)
     {
         return;
     }
@@ -134,11 +132,56 @@ void AHorrorPlayerPawn::Tick(float DeltaSeconds)
     NewRotation.Roll = 0.0f;
     HeadPivotComponent->SetRelativeRotation(NewRotation);
 
-    // Temporary debug output for Step 3.5.
+}
+
+void AHorrorPlayerPawn::HandleEyeGaze(const FInputActionValue& Value)
+{
+    if (!bIsEyeGazeMode)
+    {
+        return;
+    }
+
+    const FVector2D Input = Value.Get<FVector2D>();
+    const double Sensitivity = FMath::Max(0.0f, EyeGazeSensitivity);
+    EyeGazePosition.X = FMath::Clamp(EyeGazePosition.X + Input.X * Sensitivity, 0.0, 1.0);
+    EyeGazePosition.Y = FMath::Clamp(EyeGazePosition.Y - Input.Y * Sensitivity, 0.0, 1.0);
+
+    // Temporary gaze debugging; no camera rotation.
     if (GEngine)
     {
-        GEngine->AddOnScreenDebugMessage(1, 2.0f, FColor::Green,
-            FString::Printf(TEXT("Yaw: %.2f | Pitch Offset: %.2f | Actual Pitch: %.2f"),
-                CurrentHeadYaw, CurrentHeadPitch, NewRotation.Pitch));
+        
+    }
+}
+
+void AHorrorPlayerPawn::UpdateMovementMappingContext()
+{
+    APlayerController* PC = Cast<APlayerController>(GetController());
+    if (!PC || !PC->GetLocalPlayer()) return;
+    auto* Subsystem = PC->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+    if (!Subsystem) return;
+
+    FModifyContextOptions Options;
+    Options.bIgnoreAllPressedKeysUntilRelease = true;
+    if (PlayerMappingContext)
+        Subsystem->RemoveMappingContext(PlayerMappingContext, Options);
+    if (EyeGazeMappingContext)
+        Subsystem->RemoveMappingContext(EyeGazeMappingContext, Options);
+
+    UInputMappingContext* ActiveContext = bIsEyeGazeMode
+        ? EyeGazeMappingContext.Get() : PlayerMappingContext.Get();
+    if (ActiveContext)
+        Subsystem->AddMappingContext(ActiveContext, 0, Options);
+}
+
+void AHorrorPlayerPawn::ToggleGazeMode()
+{
+    bIsEyeGazeMode = !bIsEyeGazeMode;
+    TargetHeadYaw = CurrentHeadYaw;
+    TargetHeadPitch = CurrentHeadPitch;
+    UpdateMovementMappingContext();
+
+    if (GEngine)
+    {
+       
     }
 }
